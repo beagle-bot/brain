@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { generateOutput } from "@/lib/output";
-import { createMemoryCard, createMemoryIntent, createMemoryManual, guessMemoryIntent, type IntentInput } from "@/lib/memory";
+import { createMemoryCard, createMemoryIntent, createMemoryManual, guessMemoryIntent, type IntentInput, upsertTopicPages } from "@/lib/memory";
 import { scoreItem } from "@/lib/scoring";
 import { clearBrainState, createInitialState, loadBrainState, rawItems, saveBrainState } from "@/lib/storage";
 import type { BrainState, Decision, GeneratedOutput, ItemScore, OutputType, RawItem, UserProfile } from "@/lib/types";
@@ -16,6 +16,7 @@ type BrainContextValue = {
   feedItems: RawItem[];
   saveProfile: (profile: UserProfile) => void;
   rememberItem: (itemId: string, intent?: IntentInput) => void;
+  skipItem: (itemId: string) => void;
   resetDemo: () => void;
   getItem: (itemId: string) => RawItem | undefined;
   getScore: (itemId: string) => ItemScore | undefined;
@@ -26,6 +27,11 @@ const BrainContext = createContext<BrainContextValue | null>(null);
 
 function upsertDecision(decisions: Decision[], decision: Decision) {
   return [...decisions.filter((item) => item.item_id !== decision.item_id), decision];
+}
+
+function itemTime(item: RawItem) {
+  const date = new Date(item.published_at ?? item.created_at);
+  return Number.isNaN(date.getTime()) ? 0 : date.getTime();
 }
 
 export function BrainProvider({ children }: { children: React.ReactNode }) {
@@ -51,7 +57,9 @@ export function BrainProvider({ children }: { children: React.ReactNode }) {
   const decisionMap = useMemo(() => new Map(state.decisions.map((decision) => [decision.item_id, decision])), [state.decisions]);
 
   const feedItems = useMemo(() => {
-    return items.filter((item) => decisionMap.get(item.id)?.decision !== "remembered");
+    return [...items]
+      .filter((item) => !decisionMap.get(item.id))
+      .sort((first, second) => itemTime(second) - itemTime(first));
   }, [decisionMap, items]);
 
   function commit(nextState: BrainState) {
@@ -69,17 +77,28 @@ export function BrainProvider({ children }: { children: React.ReactNode }) {
 
     const score = scoreItem(item, state.profile);
     const existingDecision = state.decisions.find((decision) => decision.item_id === itemId);
+    const wasRemembered = existingDecision?.decision === "remembered";
     const decision: Decision = {
       id: existingDecision?.id ?? makeId("decision"),
       item_id: itemId,
       profile_id: state.profile.id,
       decision: "remembered",
-      created_at: nowIso()
+      created_at: wasRemembered && existingDecision ? existingDecision.created_at : nowIso()
     };
     const guess = guessMemoryIntent(item, score, state.profile);
     const intentInput = input ?? guess;
     const intent = createMemoryIntent(item, decision.id, intentInput, guess.ai_guess_reason);
+    const existingIntent = state.intents.find((candidate) => candidate.item_id === itemId);
+    const existingMemory = state.memories.find((candidate) => candidate.item_id === itemId);
+    if (existingIntent) {
+      intent.id = existingIntent.id;
+      intent.created_at = existingIntent.created_at;
+    }
     const memory = createMemoryCard(item, score, state.profile, intent);
+    if (existingMemory) {
+      memory.id = existingMemory.id;
+      memory.created_at = existingMemory.created_at;
+    }
     intent.memory_id = memory.id;
     const manual = createMemoryManual(memory, item, score);
 
@@ -87,16 +106,36 @@ export function BrainProvider({ children }: { children: React.ReactNode }) {
     const memoriesWithoutOld = state.memories.filter((candidate) => candidate.item_id !== itemId);
     const newMemories = [...memoriesWithoutOld, memory];
     const manualsWithoutOld = state.manuals.filter((candidate) => !oldMemoryIds.includes(candidate.memory_id));
+    const topicsWithoutOldMemory = state.topics.map((topic) => ({
+      ...topic,
+      supporting_memory_ids: topic.supporting_memory_ids.filter((memoryId) => !oldMemoryIds.includes(memoryId))
+    }));
     const nextState: BrainState = {
       ...state,
       decisions: upsertDecision(state.decisions, decision),
       intents: [...state.intents.filter((candidate) => candidate.item_id !== itemId), intent],
       memories: newMemories,
       manuals: [...manualsWithoutOld, manual],
-      topics: state.topics
+      topics: upsertTopicPages(topicsWithoutOldMemory, newMemories, memory)
     };
 
     commit(nextState);
+  }
+
+  function skipItem(itemId: string) {
+    const existingDecision = state.decisions.find((decision) => decision.item_id === itemId);
+    const decision: Decision = {
+      id: existingDecision?.id ?? makeId("decision"),
+      item_id: itemId,
+      profile_id: state.profile.id,
+      decision: "skipped",
+      created_at: existingDecision?.created_at ?? nowIso()
+    };
+
+    commit({
+      ...state,
+      decisions: upsertDecision(state.decisions, decision)
+    });
   }
 
   function resetDemo() {
@@ -131,6 +170,7 @@ export function BrainProvider({ children }: { children: React.ReactNode }) {
       feedItems,
       saveProfile,
       rememberItem,
+      skipItem,
       resetDemo,
       getItem,
       getScore,
