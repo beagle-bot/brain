@@ -21,7 +21,6 @@ export function ItemCard({ item, onRemember, onSkip }: ItemCardProps) {
   const [dragX, setDragX] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [leaving, setLeaving] = useState(false);
-  const [expanded, setExpanded] = useState(false);
 
   function resetDrag() {
     setDragX(0);
@@ -66,8 +65,9 @@ export function ItemCard({ item, onRemember, onSkip }: ItemCardProps) {
       return;
     }
 
-    if (!moved.current && item.raw_content) {
-      setExpanded((current) => !current);
+    const jumpUrl = item.source_url || item.permalink;
+    if (!moved.current && jumpUrl) {
+      window.open(jumpUrl, "_blank", "noopener,noreferrer");
     }
     resetDrag();
   }
@@ -97,16 +97,15 @@ export function ItemCard({ item, onRemember, onSkip }: ItemCardProps) {
         }
       >
         <div className="flex items-center justify-between gap-3 text-xs text-faint">
-          <span className="truncate">
-            {sourceName}
-            {item.author && item.author !== item.source ? ` · ${item.source}` : ""}
+          <span className="truncate">{sourceName}</span>
+          <span className="flex shrink-0 items-center gap-2">
+            {item.aihot_selected ? <span className="font-semibold text-ink">精选</span> : null}
+            {typeof item.aihot_score === "number" ? <span>{item.aihot_score} 分</span> : null}
           </span>
-          {item.aihot_rank ? <span className="shrink-0">#{item.aihot_rank}</span> : null}
         </div>
 
         <h2 className="mt-2.5 font-serif text-lg font-semibold leading-7 text-ink">{item.title}</h2>
-        <p className={`mt-2 text-sm leading-6 text-muted ${expanded ? "" : "feed-card-summary"}`}>{item.raw_summary}</p>
-        {expanded && item.raw_content ? <p className="mt-2 text-sm leading-6 text-muted">{item.raw_content}</p> : null}
+        <p className="mt-2 text-sm leading-6 text-muted feed-card-summary">{item.raw_summary}</p>
 
         {item.raw_tags.length ? (
           <div className="mt-3.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-faint">

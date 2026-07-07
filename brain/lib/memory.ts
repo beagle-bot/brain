@@ -3,17 +3,36 @@ import { memoryCardMarkdown, topicPageMarkdown } from "@/lib/markdown";
 import { formatList, makeId, nowIso, uniqueList } from "@/lib/utils";
 
 export const memoryTopicOptions: MemoryTopic[] = [
-  "Vibe Coding",
+  "设计风格",
   "商业模式",
-  "审美风格",
-  "技术突破",
-  "交互范式",
-  "增长方式",
-  "工作流改造",
-  "趋势信号"
+  "用户增长",
+  "行业趋势",
+  "Model",
+  "Harness",
+  "环境",
+  "记忆",
+  "Vibecoding 技巧"
 ];
 
 export const memoryEmotionOptions: MemoryEmotion[] = ["惊艳", "共鸣", "困惑", "怀疑"];
+
+/** 旧主题 → 新主题 一次性迁移映射（加载 localStorage 时执行） */
+export const legacyTopicMap: Record<string, MemoryTopic> = {
+  审美风格: "设计风格",
+  增长方式: "用户增长",
+  趋势信号: "行业趋势",
+  技术突破: "Model",
+  交互范式: "Harness",
+  工作流改造: "Vibecoding 技巧",
+  "Vibe Coding": "Vibecoding 技巧",
+  商业模式: "商业模式"
+};
+
+export function migrateTopic(value: unknown): MemoryTopic | undefined {
+  if (typeof value !== "string") return undefined;
+  if (memoryTopicOptions.includes(value as MemoryTopic)) return value as MemoryTopic;
+  return legacyTopicMap[value];
+}
 
 export const ratingDescriptions: Record<UserRating, string> = {
   1: "随手收藏，价值不确定",
@@ -32,10 +51,6 @@ function isUserRating(value: unknown): value is UserRating {
   return typeof value === "number" && [1, 2, 3, 4, 5].includes(value);
 }
 
-function isMemoryTopic(value: unknown): value is MemoryTopic {
-  return typeof value === "string" && memoryTopicOptions.includes(value as MemoryTopic);
-}
-
 function isMemoryEmotion(value: unknown): value is MemoryEmotion {
   return typeof value === "string" && memoryEmotionOptions.includes(value as MemoryEmotion);
 }
@@ -43,7 +58,7 @@ function isMemoryEmotion(value: unknown): value is MemoryEmotion {
 export function normalizeIntentInput(input?: Partial<IntentInput> | null): IntentInput {
   return {
     user_rating: isUserRating(input?.user_rating) ? input.user_rating : 3,
-    topic: isMemoryTopic(input?.topic) ? input.topic : "Vibe Coding",
+    topic: migrateTopic(input?.topic) ?? "行业趋势",
     emotion: isMemoryEmotion(input?.emotion) ? input.emotion : undefined,
     user_note: input?.user_note?.trim() || undefined
   };
@@ -55,11 +70,12 @@ function itemText(item: RawItem) {
 
 function inferMemoryType(item: RawItem, score: ItemScore): MemoryType {
   if (item.raw_tags.includes("开源项目") || item.raw_tags.includes("工具")) return "工具";
-  if (item.raw_tags.includes("教程") || item.raw_tags.includes("方法论")) return "教程";
+  if (item.raw_tags.includes("教程") || item.raw_tags.includes("方法论") || item.raw_tags.includes("tip")) return "教程";
   if (item.raw_tags.includes("案例") || item.raw_tags.includes("案例参考")) return "案例";
+  if (item.raw_tags.includes("paper") || item.raw_tags.includes("论文")) return "论文";
   if (score.value_tags.includes("决策证据") || item.raw_tags.includes("反方观点")) return "决策证据";
   if (item.raw_tags.includes("技术方案") || item.raw_tags.includes("RAG")) return "技术方案";
-  if (item.raw_tags.includes("AI 产品设计") || item.raw_tags.includes("产品设计")) return "产品灵感";
+  if (item.raw_tags.includes("AI 产品设计") || item.raw_tags.includes("产品设计") || item.raw_tags.includes("ai-products")) return "产品灵感";
   return "观点";
 }
 
@@ -75,46 +91,82 @@ function relatedProjects(item: RawItem, profile: UserProfile) {
 }
 
 function relatedTopics(item: RawItem) {
-  const topicCandidates = [
-    "brain 记忆层设计",
-    "AI 信息筛选",
-    "移动端 PWA 体验",
-    "AI coding 工作流",
-    "个人知识管理",
-    "RAG 与 LLM Wiki",
-    "AI 产品机会",
-    "Obsidian 输出链路",
-    "项目 backlog"
-  ];
   const text = itemText(item).toLowerCase();
+  const matched: string[] = [];
 
-  const matched = topicCandidates.filter((topic) => text.includes(topic.toLowerCase()));
-
-  if (item.raw_tags.includes("RAG") || item.raw_tags.includes("LLM Wiki")) matched.push("RAG 与 LLM Wiki", "brain 记忆层设计");
-  if (item.raw_tags.includes("个人知识管理") || item.raw_tags.includes("Memory Card")) matched.push("个人知识管理", "brain 记忆层设计");
-  if (item.raw_tags.includes("PWA") || item.raw_tags.includes("移动端") || item.raw_tags.includes("新交互方式")) matched.push("移动端 PWA 体验");
-  if (item.raw_tags.includes("AI coding") || item.raw_tags.includes("项目 backlog")) matched.push("AI coding 工作流", "项目 backlog");
-  if (item.raw_tags.includes("AI 产品设计") || item.raw_tags.includes("商业模式")) matched.push("AI 产品机会");
-  if (item.raw_tags.includes("Obsidian") || item.raw_tags.includes("Markdown")) matched.push("Obsidian 输出链路");
+  if (text.includes("rag") || text.includes("llm wiki") || text.includes("知识库") || text.includes("记忆")) matched.push("记忆系统设计");
+  if (text.includes("agent") || text.includes("工作流") || text.includes("workflow")) matched.push("Agent 工作流");
+  if (text.includes("coding") || text.includes("cursor") || text.includes("claude code") || text.includes("编程")) matched.push("AI coding 实践");
+  if (text.includes("产品") || text.includes("product")) matched.push("AI 产品机会");
+  if (text.includes("模型") || text.includes("model") || text.includes("发布")) matched.push("模型动态");
 
   return uniqueList(matched).slice(0, 4);
 }
 
+/**
+ * 纯本地关键词规则，为收藏 Sheet 预猜主题。猜错无成本（用户可随手改）。
+ * 顺序即优先级：具体领域词 → 泛化词。
+ */
 function inferIntentTopic(item: RawItem, score: ItemScore, profile: UserProfile): MemoryTopic {
   const text = `${itemText(item)} ${score.value_tags.join(" ")} ${profile.current_projects.join(" ")}`.toLowerCase();
 
-  if (text.includes("vibe") || text.includes("ai coding") || text.includes("backlog") || text.includes("cursor")) return "Vibe Coding";
-  if (text.includes("商业") || text.includes("business") || text.includes("增长") || text.includes("pricing") || text.includes("订阅")) return "商业模式";
-  if (text.includes("审美") || text.includes("设计") || text.includes("pwa") || text.includes("界面") || text.includes("style")) return "审美风格";
-  if (text.includes("rag") || text.includes("llm wiki") || text.includes("模型") || text.includes("技术") || text.includes("向量")) return "技术突破";
-  if (text.includes("交互") || text.includes("workflow") || text.includes("agent") || text.includes("节点")) return "交互范式";
-  if (text.includes("传播") || text.includes("获客") || text.includes("增长") || text.includes("社区")) return "增长方式";
-  if (text.includes("工作流") || text.includes("自动") || text.includes("流程") || text.includes("低代码")) return "工作流改造";
-  if (text.includes("趋势") || text.includes("信号") || text.includes("未来") || text.includes("行业")) return "趋势信号";
+  if (
+    text.includes("rag") ||
+    text.includes("llm wiki") ||
+    text.includes("知识库") ||
+    text.includes("记忆") ||
+    text.includes("memory") ||
+    text.includes("上下文持久") ||
+    text.includes("个人知识")
+  )
+    return "记忆";
+  if (
+    text.includes("agent") ||
+    text.includes("mcp") ||
+    text.includes("工具链") ||
+    text.includes("编排") ||
+    text.includes("上下文工程") ||
+    text.includes("harness") ||
+    text.includes("skill")
+  )
+    return "Harness";
+  if (
+    text.includes("沙箱") ||
+    text.includes("部署") ||
+    text.includes("基础设施") ||
+    text.includes("算力") ||
+    text.includes("gpu") ||
+    text.includes("docker") ||
+    text.includes("服务器")
+  )
+    return "环境";
+  if (
+    text.includes("vibe") ||
+    text.includes("ai coding") ||
+    text.includes("cursor") ||
+    text.includes("claude code") ||
+    text.includes("copilot") ||
+    text.includes("提示词") ||
+    text.includes("prompt") ||
+    text.includes("编程技巧")
+  )
+    return "Vibecoding 技巧";
+  if (
+    text.includes("模型") ||
+    text.includes("gpt") ||
+    text.includes("claude") ||
+    text.includes("gemini") ||
+    text.includes("llama") ||
+    text.includes("评测") ||
+    text.includes("benchmark") ||
+    text.includes("发布")
+  )
+    return "Model";
+  if (text.includes("设计") || text.includes("审美") || text.includes("ui") || text.includes("界面") || text.includes("风格") || text.includes("视觉")) return "设计风格";
+  if (text.includes("定价") || text.includes("变现") || text.includes("商业") || text.includes("订阅") || text.includes("pricing") || text.includes("营收")) return "商业模式";
+  if (text.includes("增长") || text.includes("获客") || text.includes("传播") || text.includes("社区") || text.includes("用户量")) return "用户增长";
 
-  if (score.actionability >= 75) return "工作流改造";
-  if (score.novelty >= 75) return "趋势信号";
-  return "Vibe Coding";
+  return "行业趋势";
 }
 
 function inferEmotion(score: ItemScore): MemoryEmotion | undefined {
@@ -198,6 +250,7 @@ export function createMemoryCard(item: RawItem, score: ItemScore, profile: UserP
     related_topics: topics.length ? topics : ["AI 信息筛选"],
     confidence: Math.max(60, Math.min(95, score.relevance_score)),
     markdown_content: "",
+    item_snapshot: { ...item },
     created_at: now
   };
 
@@ -229,7 +282,7 @@ export function createMemoryManual(memory: MemoryCard, item: RawItem, score: Ite
       "不适合替代官方文档或原始论文"
     ],
     limitations: [
-      "这是基于 mock 信息和本地规则生成的记忆说明，未调用真实 AI 校验。",
+      "这是基于本地规则生成的记忆说明，未调用 AI 校验。",
       "需要结合后续更多 Memory Card 才能形成更稳定的主题判断。"
     ],
     retrieval_keywords: uniqueList([...item.raw_tags, ...memory.related_topics, ...memory.value_tags]).slice(0, 12),

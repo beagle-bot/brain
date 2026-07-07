@@ -24,8 +24,16 @@ function formatTimeLabel(date: Date) {
   });
 }
 
+function formatRelativeMinutes(iso?: string) {
+  if (!iso) return "";
+  const minutes = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (minutes < 1) return "刚刚";
+  if (minutes < 60) return `${minutes} 分钟前`;
+  return `${Math.round(minutes / 60)} 小时前`;
+}
+
 export default function FeedPage() {
-  const { feedItems, getScore, hydrated, rememberItem, resetDemo, skipItem } = useBrain();
+  const { feedItems, feedSource, feedCachedAt, getScore, hydrated, rememberItem, resetDemo, skipItem } = useBrain();
   const [pendingItemId, setPendingItemId] = useState<string | undefined>();
   const pendingItem = feedItems.find((item) => item.id === pendingItemId);
   const pendingScore = pendingItem ? getScore(pendingItem.id) : undefined;
@@ -36,7 +44,13 @@ export default function FeedPage() {
     setPendingItemId(undefined);
   }
 
-  if (!hydrated) return null;
+  if (!hydrated || feedSource === "loading") {
+    return (
+      <div className="flex flex-col items-center px-6 pt-28 text-center">
+        <p className="text-sm text-faint">正在拉取 AI HOT 信息流…</p>
+      </div>
+    );
+  }
 
   if (!feedItems.length) {
     return (
@@ -47,7 +61,7 @@ export default function FeedPage() {
         <h2 className="mt-5 font-serif text-xl font-semibold text-ink">Bingo，今天的内容已经刷完了。</h2>
         <p className="mt-2 text-sm leading-6 text-muted">已经刷完当前内容，等下一波信息吧。</p>
         <button type="button" onClick={resetDemo} className="mt-8 text-sm text-faint underline decoration-line underline-offset-4 transition-colors hover:text-ink">
-          重置 Demo，重新刷一遍
+          重置数据，重新刷一遍
         </button>
       </div>
     );
@@ -55,6 +69,14 @@ export default function FeedPage() {
 
   return (
     <>
+      {feedSource === "mock" ? (
+        <p className="mb-5 rounded-card border border-dashed border-line px-4 py-2.5 text-xs text-faint">数据源暂不可用，展示的是示例内容。</p>
+      ) : null}
+      {feedSource === "cached" ? (
+        <p className="mb-5 rounded-card border border-dashed border-line px-4 py-2.5 text-xs text-faint">
+          实时拉取暂时失败，展示{formatRelativeMinutes(feedCachedAt)}的最近一次真实数据。
+        </p>
+      ) : null}
       <div className="space-y-6">
         {feedItems.map((item, index) => {
           const itemDate = dateFor(item.published_at ?? item.created_at);

@@ -55,14 +55,19 @@ export default function ProfilePage() {
   }
 
   return (
-    <div className="space-y-4">
-      <section className="border border-line bg-white p-4 shadow-sm">
+    <div className="space-y-5">
+      <section>
+        <h2 className="font-serif text-xl font-semibold text-ink">我</h2>
+        <p className="mt-1 text-sm text-muted">用来本地计算相关性和预猜主题的画像，纯本地存储，不会调用任何 AI。</p>
+      </section>
+
+      <section className="rounded-card border border-line bg-card p-5 shadow-card">
         <label className="block">
           <span className="text-sm font-semibold text-ink">我的角色</span>
           <input
             value={draft.role}
             onChange={(event) => updateField("role", event.target.value)}
-            className="mt-2 h-11 w-full rounded-md border border-line bg-zinc-50 px-3 text-sm outline-none focus:border-mint focus:bg-white"
+            className="mt-2 h-11 w-full rounded-card border border-line bg-paper px-3 text-sm text-ink outline-none placeholder:text-faint focus:border-ink"
           />
         </label>
         <label className="mt-4 block">
@@ -70,13 +75,13 @@ export default function ProfilePage() {
           <textarea
             value={draft.level}
             onChange={(event) => updateField("level", event.target.value)}
-            className="mt-2 min-h-20 w-full resize-none rounded-md border border-line bg-zinc-50 px-3 py-2 text-sm leading-6 outline-none focus:border-mint focus:bg-white"
+            className="mt-2 min-h-20 w-full resize-none rounded-card border border-line bg-paper px-3 py-2 text-sm leading-6 text-ink outline-none placeholder:text-faint focus:border-ink"
           />
         </label>
       </section>
 
       {listFields.map((field) => (
-        <section key={field.key} className="border border-line bg-white p-4 shadow-sm">
+        <section key={field.key} className="rounded-card border border-line bg-card p-5 shadow-card">
           <label className="block">
             <span className="text-sm font-semibold text-ink">{field.label}</span>
             <textarea
@@ -85,24 +90,28 @@ export default function ProfilePage() {
                 setListDraft((current) => ({ ...current, [field.key]: event.target.value }));
                 setSaved(false);
               }}
-              className="mt-2 min-h-28 w-full resize-none rounded-md border border-line bg-zinc-50 px-3 py-2 text-sm leading-6 outline-none focus:border-mint focus:bg-white"
+              className="mt-2 min-h-28 w-full resize-none rounded-card border border-line bg-paper px-3 py-2 text-sm leading-6 text-ink outline-none placeholder:text-faint focus:border-ink"
             />
           </label>
         </section>
       ))}
 
-      <section className="border border-line bg-white p-4 shadow-sm">
+      <section className="rounded-card border border-line bg-card p-5 shadow-card">
         <label className="block">
           <span className="text-sm font-semibold text-ink">自定义描述</span>
           <textarea
             value={draft.custom_description}
             onChange={(event) => updateField("custom_description", event.target.value)}
-            className="mt-2 min-h-32 w-full resize-none rounded-md border border-line bg-zinc-50 px-3 py-2 text-sm leading-6 outline-none focus:border-mint focus:bg-white"
+            className="mt-2 min-h-32 w-full resize-none rounded-card border border-line bg-paper px-3 py-2 text-sm leading-6 text-ink outline-none placeholder:text-faint focus:border-ink"
           />
         </label>
       </section>
 
-      <button type="button" onClick={submit} className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-md bg-ink px-3 text-sm font-semibold text-white">
+      <button
+        type="button"
+        onClick={submit}
+        className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-card bg-ink text-sm font-semibold text-paper transition-opacity hover:opacity-90"
+      >
         <Save className="h-4 w-4" aria-hidden="true" />
         {saved ? "已保存" : "保存画像并重新评分"}
       </button>
