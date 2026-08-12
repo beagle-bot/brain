@@ -189,9 +189,9 @@ export default function TopicGraphPage() {
                 }}
                 className="max-w-[70vw] cursor-pointer truncate rounded px-1 leading-tight"
                 style={{
-                  fontSize: wordFontSize(entry.intent.user_rating, scale),
-                  fontWeight: entry.intent.user_rating >= 4 ? 700 : 500,
-                  color: wordColor(entry.intent.user_rating),
+                  fontSize: wordFontSize(entry.intent.user_rating ?? 1, scale),
+                  fontWeight: (entry.intent.user_rating ?? 0) >= 4 ? 700 : 500,
+                  color: wordColor(entry.intent.user_rating ?? 1),
                   transform: `rotate(${stableTilt(entry.memory.id)}deg)`
                 }}
                 title={wordLabel(entry)}

@@ -58,7 +58,7 @@ export default function GraphPage() {
                   <span
                     key={entry.memory.id}
                     className="max-w-[9rem] truncate rounded px-1 py-0.5 text-xs leading-tight text-muted"
-                    style={{ fontWeight: entry.intent.user_rating >= 4 ? 700 : 500 }}
+                    style={{ fontWeight: (entry.intent.user_rating ?? 0) >= 4 ? 700 : 500 }}
                   >
                     {wordLabel(entry)}
                   </span>

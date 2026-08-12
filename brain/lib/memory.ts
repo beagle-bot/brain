@@ -1,6 +1,9 @@
 import type { ItemScore, MemoryCard, MemoryEmotion, MemoryIntent, MemoryManual, MemoryTopic, MemoryType, RawItem, TopicPage, UserProfile, UserRating } from "@/lib/types";
 import { memoryCardMarkdown, topicPageMarkdown } from "@/lib/markdown";
 import { formatList, makeId, nowIso, uniqueList } from "@/lib/utils";
+import { normalizeIntentInput, type IntentInput } from "@/lib/intent";
+
+export { normalizeIntentInput, type IntentInput } from "@/lib/intent";
 
 export const memoryTopicOptions: MemoryTopic[] = [
   "设计风格",
@@ -41,28 +44,6 @@ export const ratingDescriptions: Record<UserRating, string> = {
   4: "强相关，值得沉淀",
   5: "非常重要，改变判断 / 可直接用于输出"
 };
-
-export type IntentInput = Pick<MemoryIntent, "user_rating" | "topic"> & {
-  emotion?: MemoryEmotion;
-  user_note?: string;
-};
-
-function isUserRating(value: unknown): value is UserRating {
-  return typeof value === "number" && [1, 2, 3, 4, 5].includes(value);
-}
-
-function isMemoryEmotion(value: unknown): value is MemoryEmotion {
-  return typeof value === "string" && memoryEmotionOptions.includes(value as MemoryEmotion);
-}
-
-export function normalizeIntentInput(input?: Partial<IntentInput> | null): IntentInput {
-  return {
-    user_rating: isUserRating(input?.user_rating) ? input.user_rating : 3,
-    topic: migrateTopic(input?.topic) ?? "行业趋势",
-    emotion: isMemoryEmotion(input?.emotion) ? input.emotion : undefined,
-    user_note: input?.user_note?.trim() || undefined
-  };
-}
 
 function itemText(item: RawItem) {
   return `${item.title} ${item.raw_summary} ${item.raw_content ?? ""} ${item.raw_tags.join(" ")}`;
@@ -183,13 +164,10 @@ function ratingLabel(rating: UserRating) {
 
 export function guessMemoryIntent(item: RawItem, score: ItemScore, profile: UserProfile): IntentInput & { ai_guess_reason: string } {
   const projectUses = relatedProjects(item, profile);
-  const topic = inferIntentTopic(item, score, profile);
 
   return {
-    user_rating: 3,
-    topic,
-    emotion: inferEmotion(score),
-    ai_guess_reason: `这条内容可能会服务 ${formatList(projectUses)}，并补充「${topic}」相关判断。`
+    topicIds: [],
+    ai_guess_reason: `这条内容可能会服务 ${formatList(projectUses)}。`
   };
 }
 
@@ -202,7 +180,6 @@ export function createMemoryIntent(item: RawItem, decisionId: string, input: Int
     item_id: item.id,
     decision_id: decisionId,
     user_rating: normalized.user_rating,
-    topic: normalized.topic,
     emotion: normalized.emotion,
     user_note: normalized.user_note,
     ai_guess_reason: aiGuessReason,
@@ -213,11 +190,12 @@ export function createMemoryIntent(item: RawItem, decisionId: string, input: Int
 
 export function createMemoryCard(item: RawItem, score: ItemScore, profile: UserProfile, intent: MemoryIntent): MemoryCard {
   const projects = relatedProjects(item, profile);
-  const topics = uniqueList([intent.topic, ...relatedTopics(item)]).slice(0, 4);
+  const topics = relatedTopics(item).slice(0, 4);
   const memoryType = inferMemoryType(item, score);
   const title = item.title.replace(/^长文：/, "");
   const now = nowIso();
-  const ratingText = ratingDescriptions[intent.user_rating];
+  const ratingText = intent.user_rating ? ratingDescriptions[intent.user_rating] : undefined;
+  const ratingSummary = intent.user_rating ? `当前有用性为 ${intent.user_rating} 星：${ratingText}。` : "未填写有用性。";
 
   const memory: MemoryCard = {
     id: makeId("memory"),
@@ -225,24 +203,23 @@ export function createMemoryCard(item: RawItem, score: ItemScore, profile: UserP
     intent_id: intent.id,
     title,
     user_rating: intent.user_rating,
-    topic: intent.topic,
     emotion: intent.emotion,
     user_note: intent.user_note,
-    one_sentence_value: `${item.raw_summary} 你把它归入「${intent.topic}」，当前有用性为 ${intent.user_rating} 星：${ratingText}。`,
+    one_sentence_value: `${item.raw_summary} ${ratingSummary}`,
     why_i_saved_it:
       intent.user_note ||
-      `${score.recommendation_reason} 你选择记住它，是因为它对「${intent.topic}」有 ${intent.user_rating} 星参考价值。`,
+      score.recommendation_reason,
     core_insights: uniqueList([
       item.raw_summary,
       `${score.action_suggestion}`,
-      `收藏主题是「${intent.topic}」，有用性为 ${intent.user_rating} 星，阅读成本为 ${score.reading_cost}。`
+      `这条收藏的阅读成本为 ${score.reading_cost}。`
     ]),
     memory_type: memoryType,
     emotion_tags: intent.emotion ? [intent.emotion] : [],
-    value_tags: [intent.topic],
-    use_case_tags: [ratingLabel(intent.user_rating)],
+    value_tags: [],
+    use_case_tags: intent.user_rating ? [ratingLabel(intent.user_rating)] : [],
     reusable_scenarios: uniqueList([
-      `写「${intent.topic}」相关内容时作为素材`,
+      "写相关内容时作为素材",
       `判断 ${projects[0] ?? "当前项目"} 的下一步功能优先级`,
       "和 AI 对话时作为个人偏好与上下文证据"
     ]),
@@ -307,7 +284,7 @@ export function upsertTopicPages(existingTopics: TopicPage[], allMemories: Memor
     const topic: TopicPage = {
       id: current?.id ?? makeId("topic"),
       topic_name: topicName,
-      current_judgment: `当前判断：${topicName} 的价值不在于保存更多信息，而在于把用户主动选择过的信息持续编译成可复用判断。最近新增的「${newMemory.title}」被评为 ${newMemory.user_rating} 星，强化了这一点。`,
+      current_judgment: `当前判断：${topicName} 的价值不在于保存更多信息，而在于把用户主动选择过的信息持续编译成可复用判断。最近新增了「${newMemory.title}」。`,
       key_points: keyPoints,
       supporting_memory_ids: topicMemories,
       open_questions: uniqueList([

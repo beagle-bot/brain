@@ -6,6 +6,24 @@ export type DecisionType = "remembered" | "skipped";
 
 export type UserRating = 1 | 2 | 3 | 4 | 5;
 
+export type Topic = {
+  id: string;
+  name: string;
+  normalizedName: string;
+  keywords: string[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type SavedItemTopic = {
+  savedItemId: string;
+  topicId: string;
+  source: "user";
+  createdAt: string;
+};
+
+export type TopicFilterMode = "and" | "or";
+
 export type MemoryTopic =
   | "设计风格"
   | "商业模式"
@@ -99,8 +117,9 @@ export type MemoryIntent = {
   item_id: string;
   decision_id: string;
   memory_id?: string;
-  user_rating: UserRating;
-  topic: MemoryTopic;
+  user_rating?: UserRating;
+  /** 旧版单主题字段，仅用于迁移和向后兼容。 */
+  topic?: MemoryTopic;
   emotion?: MemoryEmotion;
   user_note?: string;
   ai_guess_reason?: string;
@@ -113,8 +132,9 @@ export type MemoryCard = {
   item_id: string;
   intent_id?: string;
   title: string;
-  user_rating: UserRating;
-  topic: MemoryTopic;
+  user_rating?: UserRating;
+  /** 旧版单主题字段，仅用于迁移和向后兼容。 */
+  topic?: MemoryTopic;
   emotion?: MemoryEmotion;
   user_note?: string;
   one_sentence_value: string;
@@ -159,10 +179,13 @@ export type TopicPage = {
 };
 
 export type BrainState = {
+  schemaVersion: number;
   profile: UserProfile;
   decisions: Decision[];
   intents: MemoryIntent[];
   memories: MemoryCard[];
   manuals: MemoryManual[];
   topics: TopicPage[];
+  topicRecords: Topic[];
+  savedItemTopics: SavedItemTopic[];
 };

@@ -1,7 +1,7 @@
 import mockItems from "@/data/mock-aihot-items.json";
-import { migrateTopic } from "@/lib/memory";
 import { defaultProfile } from "@/lib/profile";
-import type { BrainState, MemoryCard, MemoryIntent, RawItem } from "@/lib/types";
+import { CURRENT_SCHEMA_VERSION, parseStoredBrainState, persistMigratedState } from "@/lib/state-migration";
+import type { BrainState, RawItem } from "@/lib/types";
 
 export const rawItems = mockItems as RawItem[];
 
@@ -9,53 +9,30 @@ const STORAGE_KEY = "brain-v0.1-state";
 
 export function createInitialState(): BrainState {
   return {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
     profile: defaultProfile,
     decisions: [],
     intents: [],
     memories: [],
     manuals: [],
-    topics: []
+    topics: [],
+    topicRecords: [],
+    savedItemTopics: []
   };
 }
 
-function migrateIntent(intent: MemoryIntent): MemoryIntent {
-  const topic = migrateTopic(intent.topic);
-  return topic && topic !== intent.topic ? { ...intent, topic } : intent;
-}
-
-function migrateMemory(memory: MemoryCard): MemoryCard {
-  const topic = migrateTopic(memory.topic);
-  return topic && topic !== memory.topic ? { ...memory, topic, value_tags: [topic] } : memory;
-}
-
-/** 旧主题 → 新主题 一次性迁移（brain 7.6 三次迭代） */
-function migrateState(state: BrainState): BrainState {
-  return {
-    ...state,
-    intents: state.intents.map(migrateIntent),
-    memories: state.memories.map(migrateMemory)
-  };
-}
-
-export function loadBrainState(): BrainState {
-  if (typeof window === "undefined") return createInitialState();
+export function loadBrainState(): { state: BrainState; migrationError?: string } {
+  const initialState = createInitialState();
+  if (typeof window === "undefined") return { state: initialState };
 
   const raw = window.localStorage.getItem(STORAGE_KEY);
-  if (!raw) return createInitialState();
+  if (!raw) return { state: initialState };
 
-  try {
-    const parsed = JSON.parse(raw) as Partial<BrainState>;
-    return migrateState({
-      ...createInitialState(),
-      ...parsed,
-      profile: {
-        ...defaultProfile,
-        ...parsed.profile
-      }
-    });
-  } catch {
-    return createInitialState();
+  const result = parseStoredBrainState(raw, initialState);
+  if (!result.migrationError) {
+    result.migrationError = persistMigratedState(window.localStorage, STORAGE_KEY, raw, result.state);
   }
+  return result;
 }
 
 export function saveBrainState(state: BrainState) {

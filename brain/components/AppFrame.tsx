@@ -14,7 +14,7 @@ const navLinks = [
 
 export function AppFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { resetDemo } = useBrain();
+  const { resetDemo, retryStorageLoad, storageError } = useBrain();
 
   function confirmReset() {
     if (window.confirm("重置会清空本机浏览器里的 brain 数据（收藏、备注），确定继续吗？")) {
@@ -67,6 +67,12 @@ export function AppFrame({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       </header>
+      {storageError ? (
+        <div className="mx-auto mt-4 flex max-w-screen-sm items-center justify-between gap-3 rounded-card border border-clay/30 bg-card px-4 py-3 text-xs text-muted">
+          <span>{storageError}</span>
+          <button type="button" onClick={retryStorageLoad} className="shrink-0 font-semibold text-ink underline decoration-line underline-offset-4">重新读取</button>
+        </div>
+      ) : null}
       <main className="mx-auto max-w-screen-sm px-5 pb-24 pt-6">{children}</main>
     </div>
   );

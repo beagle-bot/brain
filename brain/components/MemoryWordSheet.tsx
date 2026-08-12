@@ -36,8 +36,8 @@ export function MemoryWordSheet({ entry, onClose }: { entry: WordEntry; onClose:
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-faint">
-            <Stars rating={entry.intent.user_rating} />
-            <span className="text-muted">{entry.intent.topic}</span>
+            {entry.intent.user_rating ? <Stars rating={entry.intent.user_rating} /> : null}
+            {entry.legacyTopic ? <span className="text-muted">{entry.legacyTopic}</span> : null}
             {entry.intent.emotion ? <span>{entry.intent.emotion}</span> : null}
             <span>{formatSavedDate(entry.memory.created_at)}</span>
           </div>

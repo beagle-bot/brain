@@ -1,10 +1,12 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createMemoryCard, createMemoryIntent, createMemoryManual, guessMemoryIntent, type IntentInput, upsertTopicPages } from "@/lib/memory";
 import { scoreItem } from "@/lib/scoring";
 import { clearBrainState, createInitialState, loadBrainState, loadFeedCache, rawItems, saveBrainState, saveFeedCache } from "@/lib/storage";
 import type { BrainState, Decision, ItemScore, RawItem, UserProfile } from "@/lib/types";
+import type { Topic } from "@/lib/types";
+import { replaceSavedItemTopics, upsertTopic } from "@/lib/topics";
 import { makeId, nowIso } from "@/lib/utils";
 
 /** "cached" = 本次拉取实时失败，改用本机上一次真实成功的数据（不是写死的 demo） */
@@ -18,7 +20,11 @@ type BrainContextValue = {
   feedItems: RawItem[];
   feedSource: FeedSource;
   feedCachedAt?: string;
+  storageError?: string;
   saveProfile: (profile: UserProfile) => void;
+  createTopic: (name: string) => Topic | undefined;
+  topicsForSavedItem: (savedItemId: string) => Topic[];
+  retryStorageLoad: () => void;
   rememberItem: (itemId: string, intent?: IntentInput) => void;
   skipItem: (itemId: string) => void;
   resetDemo: () => void;
@@ -60,10 +66,19 @@ export function BrainProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<RawItem[]>([]);
   const [feedSource, setFeedSource] = useState<FeedSource>("loading");
   const [feedCachedAt, setFeedCachedAt] = useState<string | undefined>();
+  const [storageError, setStorageError] = useState<string | undefined>();
   const [hydrated, setHydrated] = useState(false);
+  const stateRef = useRef(state);
+
+  function applyLoadedState() {
+    const result = loadBrainState();
+    stateRef.current = result.state;
+    setState(result.state);
+    setStorageError(result.migrationError);
+  }
 
   useEffect(() => {
-    setState(loadBrainState());
+    applyLoadedState();
     setHydrated(true);
 
     // 先用本机已有的数据（上一次真实成功的缓存，没有就用示例）立刻渲染出东西，
@@ -104,38 +119,53 @@ export function BrainProvider({ children }: { children: React.ReactNode }) {
   }, [decisionMap, items]);
 
   function commit(nextState: BrainState) {
+    stateRef.current = nextState;
     setState(nextState);
     saveBrainState(nextState);
   }
 
   function saveProfile(profile: UserProfile) {
-    commit({ ...state, profile });
+    commit({ ...stateRef.current, profile });
+  }
+
+  function createTopic(name: string) {
+    const current = stateRef.current;
+    const result = upsertTopic(current.topicRecords, name);
+    if (!result.topic) return undefined;
+    if (result.topics !== current.topicRecords) commit({ ...current, topicRecords: result.topics });
+    return result.topic;
+  }
+
+  function topicsForSavedItem(savedItemId: string) {
+    const topicIds = new Set(state.savedItemTopics.filter((relation) => relation.savedItemId === savedItemId).map((relation) => relation.topicId));
+    return state.topicRecords.filter((topic) => topicIds.has(topic.id));
   }
 
   function rememberItem(itemId: string, input?: IntentInput) {
+    const current = stateRef.current;
     const item = getItem(itemId);
     if (!item) return;
 
-    const score = scoreItem(item, state.profile);
-    const existingDecision = state.decisions.find((decision) => decision.item_id === itemId);
+    const score = scoreItem(item, current.profile);
+    const existingDecision = current.decisions.find((decision) => decision.item_id === itemId);
     const wasRemembered = existingDecision?.decision === "remembered";
     const decision: Decision = {
       id: existingDecision?.id ?? makeId("decision"),
       item_id: itemId,
-      profile_id: state.profile.id,
+      profile_id: current.profile.id,
       decision: "remembered",
       created_at: wasRemembered && existingDecision ? existingDecision.created_at : nowIso()
     };
-    const guess = guessMemoryIntent(item, score, state.profile);
+    const guess = guessMemoryIntent(item, score, current.profile);
     const intentInput = input ?? guess;
     const intent = createMemoryIntent(item, decision.id, intentInput, guess.ai_guess_reason);
-    const existingIntent = state.intents.find((candidate) => candidate.item_id === itemId);
-    const existingMemory = state.memories.find((candidate) => candidate.item_id === itemId);
+    const existingIntent = current.intents.find((candidate) => candidate.item_id === itemId);
+    const existingMemory = current.memories.find((candidate) => candidate.item_id === itemId);
     if (existingIntent) {
       intent.id = existingIntent.id;
       intent.created_at = existingIntent.created_at;
     }
-    const memory = createMemoryCard(item, score, state.profile, intent);
+    const memory = createMemoryCard(item, score, current.profile, intent);
     if (existingMemory) {
       memory.id = existingMemory.id;
       memory.created_at = existingMemory.created_at;
@@ -143,21 +173,22 @@ export function BrainProvider({ children }: { children: React.ReactNode }) {
     intent.memory_id = memory.id;
     const manual = createMemoryManual(memory, item, score);
 
-    const oldMemoryIds = state.memories.filter((candidate) => candidate.item_id === itemId).map((candidate) => candidate.id);
-    const memoriesWithoutOld = state.memories.filter((candidate) => candidate.item_id !== itemId);
+    const oldMemoryIds = current.memories.filter((candidate) => candidate.item_id === itemId).map((candidate) => candidate.id);
+    const memoriesWithoutOld = current.memories.filter((candidate) => candidate.item_id !== itemId);
     const newMemories = [...memoriesWithoutOld, memory];
-    const manualsWithoutOld = state.manuals.filter((candidate) => !oldMemoryIds.includes(candidate.memory_id));
-    const topicsWithoutOldMemory = state.topics.map((topic) => ({
+    const manualsWithoutOld = current.manuals.filter((candidate) => !oldMemoryIds.includes(candidate.memory_id));
+    const topicsWithoutOldMemory = current.topics.map((topic) => ({
       ...topic,
       supporting_memory_ids: topic.supporting_memory_ids.filter((memoryId) => !oldMemoryIds.includes(memoryId))
     }));
     const nextState: BrainState = {
-      ...state,
-      decisions: upsertDecision(state.decisions, decision),
-      intents: [...state.intents.filter((candidate) => candidate.item_id !== itemId), intent],
+      ...current,
+      decisions: upsertDecision(current.decisions, decision),
+      intents: [...current.intents.filter((candidate) => candidate.item_id !== itemId), intent],
       memories: newMemories,
       manuals: [...manualsWithoutOld, manual],
-      topics: upsertTopicPages(topicsWithoutOldMemory, newMemories, memory)
+      topics: upsertTopicPages(topicsWithoutOldMemory, newMemories, memory),
+      savedItemTopics: replaceSavedItemTopics(current.savedItemTopics, memory.id, intentInput.topicIds)
     };
 
     commit(nextState);
@@ -210,14 +241,18 @@ export function BrainProvider({ children }: { children: React.ReactNode }) {
       feedItems,
       feedSource,
       feedCachedAt,
+      storageError,
       saveProfile,
+      createTopic,
+      topicsForSavedItem,
+      retryStorageLoad: applyLoadedState,
       rememberItem,
       skipItem,
       resetDemo,
       getItem,
       getScore
     }),
-    [state, hydrated, items, scores, feedItems, feedSource, feedCachedAt]
+    [state, hydrated, items, scores, feedItems, feedSource, feedCachedAt, storageError]
   );
 
   return <BrainContext.Provider value={value}>{children}</BrainContext.Provider>;

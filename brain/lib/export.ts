@@ -1,10 +1,11 @@
 import type { IntentInput } from "@/lib/memory";
-import type { MemoryCard, RawItem } from "@/lib/types";
+import type { MemoryCard, RawItem, Topic } from "@/lib/types";
 
 export type ExportEntry = {
   memory: MemoryCard;
   intent: IntentInput;
   item?: RawItem;
+  topics?: Topic[];
 };
 
 function starText(rating: number) {
@@ -20,7 +21,7 @@ function asTimestamp(value: string) {
 export function sortForExport(entries: ExportEntry[]) {
   return [...entries].sort(
     (first, second) =>
-      second.intent.user_rating - first.intent.user_rating ||
+      (second.intent.user_rating ?? 0) - (first.intent.user_rating ?? 0) ||
       asTimestamp(second.memory.created_at) - asTimestamp(first.memory.created_at)
   );
 }
@@ -32,7 +33,9 @@ export function buildExportMarkdown(entries: ExportEntry[]): string {
 
   const blocks = sorted.map((entry, index) => {
     const { memory, intent, item } = entry;
-    const judgment = [starText(intent.user_rating), intent.topic, intent.emotion].filter(Boolean).join(" · ");
+    const judgment = [intent.user_rating ? starText(intent.user_rating) : undefined, entry.topics?.map((topic) => topic.name).join("、"), intent.emotion]
+      .filter(Boolean)
+      .join(" · ");
     const lines = [`## ${index + 1}. ${memory.title}`, `- 我的判断：${judgment}`];
     if (intent.user_note) lines.push(`- 我的备注：${intent.user_note}`);
     const summary = item?.raw_summary ?? memory.core_insights[0];

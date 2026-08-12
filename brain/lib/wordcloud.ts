@@ -5,6 +5,7 @@ export type WordEntry = {
   memory: MemoryCard;
   intent: IntentInput;
   item?: RawItem;
+  legacyTopic?: MemoryTopic;
 };
 
 export type TopicCloud = {
@@ -19,11 +20,12 @@ export function buildWordEntries(state: BrainState, getItem: (itemId: string) =>
     return {
       memory,
       intent: normalizeIntentInput({
+        topicIds: state.savedItemTopics.filter((relation) => relation.savedItemId === memory.id).map((relation) => relation.topicId),
         user_rating: intent?.user_rating ?? memory.user_rating,
-        topic: intent?.topic ?? memory.topic,
         emotion: intent?.emotion ?? memory.emotion,
         user_note: intent?.user_note ?? memory.user_note
       }),
+      legacyTopic: intent?.topic ?? memory.topic,
       item: getItem(memory.item_id)
     };
   });
@@ -31,13 +33,13 @@ export function buildWordEntries(state: BrainState, getItem: (itemId: string) =>
 
 function sortEntries(entries: WordEntry[]) {
   return [...entries].sort(
-    (a, b) => b.intent.user_rating - a.intent.user_rating || new Date(b.memory.created_at).getTime() - new Date(a.memory.created_at).getTime()
+    (a, b) => (b.intent.user_rating ?? 0) - (a.intent.user_rating ?? 0) || new Date(b.memory.created_at).getTime() - new Date(a.memory.created_at).getTime()
   );
 }
 
 export function buildTopicClouds(entries: WordEntry[]): TopicCloud[] {
   return memoryTopicOptions
-    .map((topic) => ({ topic, entries: sortEntries(entries.filter((entry) => entry.intent.topic === topic)) }))
+    .map((topic) => ({ topic, entries: sortEntries(entries.filter((entry) => entry.legacyTopic === topic)) }))
     .filter((cloud) => cloud.entries.length > 0);
 }
 
