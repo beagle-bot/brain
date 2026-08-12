@@ -1,12 +1,16 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { generateOutput } from "@/lib/output";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createMemoryCard, createMemoryIntent, createMemoryManual, guessMemoryIntent, type IntentInput, upsertTopicPages } from "@/lib/memory";
 import { scoreItem } from "@/lib/scoring";
-import { clearBrainState, createInitialState, loadBrainState, rawItems, saveBrainState } from "@/lib/storage";
-import type { BrainState, Decision, GeneratedOutput, ItemScore, OutputType, RawItem, UserProfile } from "@/lib/types";
+import { clearBrainState, createInitialState, loadBrainState, loadFeedCache, rawItems, saveBrainState, saveFeedCache } from "@/lib/storage";
+import type { BrainState, Decision, ItemScore, RawItem, UserProfile } from "@/lib/types";
+import type { Topic } from "@/lib/types";
+import { replaceSavedItemTopics, upsertTopic } from "@/lib/topics";
 import { makeId, nowIso } from "@/lib/utils";
+
+/** "cached" = 本次拉取实时失败，改用本机上一次真实成功的数据（不是写死的 demo） */
+type FeedSource = "aihot" | "cached" | "mock" | "loading";
 
 type BrainContextValue = {
   state: BrainState;
@@ -14,13 +18,18 @@ type BrainContextValue = {
   items: RawItem[];
   scores: ItemScore[];
   feedItems: RawItem[];
+  feedSource: FeedSource;
+  feedCachedAt?: string;
+  storageError?: string;
   saveProfile: (profile: UserProfile) => void;
+  createTopic: (name: string) => Topic | undefined;
+  topicsForSavedItem: (savedItemId: string) => Topic[];
+  retryStorageLoad: () => void;
   rememberItem: (itemId: string, intent?: IntentInput) => void;
   skipItem: (itemId: string) => void;
   resetDemo: () => void;
   getItem: (itemId: string) => RawItem | undefined;
   getScore: (itemId: string) => ItemScore | undefined;
-  createOutput: (outputType: OutputType) => GeneratedOutput;
 };
 
 const BrainContext = createContext<BrainContextValue | null>(null);
@@ -34,21 +43,68 @@ function itemTime(item: RawItem) {
   return Number.isNaN(date.getTime()) ? 0 : date.getTime();
 }
 
+/** 客户端自己也兜个超时：万一路由本身挂住，也不能让用户一直卡在加载态 */
+const CLIENT_FETCH_TIMEOUT_MS = 8000;
+
+async function fetchLiveItems(): Promise<{ items: RawItem[]; source: "aihot" | "mock" }> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), CLIENT_FETCH_TIMEOUT_MS);
+
+  try {
+    const response = await fetch("/api/items", { signal: controller.signal });
+    if (!response.ok) throw new Error(`/api/items ${response.status}`);
+    const payload = (await response.json()) as { items?: RawItem[]; source?: string };
+    if (!payload.items?.length) throw new Error("/api/items returned no items");
+    return { items: payload.items, source: payload.source === "aihot" ? "aihot" : "mock" };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export function BrainProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<BrainState>(() => createInitialState());
-  const [items, setItems] = useState<RawItem[]>(rawItems);
+  const [items, setItems] = useState<RawItem[]>([]);
+  const [feedSource, setFeedSource] = useState<FeedSource>("loading");
+  const [feedCachedAt, setFeedCachedAt] = useState<string | undefined>();
+  const [storageError, setStorageError] = useState<string | undefined>();
   const [hydrated, setHydrated] = useState(false);
+  const stateRef = useRef(state);
+
+  function applyLoadedState() {
+    const result = loadBrainState();
+    stateRef.current = result.state;
+    setState(result.state);
+    setStorageError(result.migrationError);
+  }
 
   useEffect(() => {
-    setState(loadBrainState());
+    applyLoadedState();
     setHydrated(true);
-    fetch("/api/items")
-      .then((response) => response.json())
-      .then((payload: { items?: RawItem[] }) => {
-        if (payload.items?.length) setItems(payload.items);
+
+    // 先用本机已有的数据（上一次真实成功的缓存，没有就用示例）立刻渲染出东西，
+    // 不让用户对着空白/转圈等一次跨境请求——这个请求经常要好几秒才有结果。
+    // 实时数据到了再无感替换，不阻塞首次渲染。
+    const cached = loadFeedCache();
+    if (cached) {
+      setItems(cached.items);
+      setFeedSource("cached");
+      setFeedCachedAt(cached.fetchedAt);
+    } else {
+      setItems(rawItems);
+      setFeedSource("mock");
+    }
+
+    fetchLiveItems()
+      .then((result) => {
+        if (result.source === "aihot") {
+          saveFeedCache(result.items);
+          setItems(result.items);
+          setFeedSource("aihot");
+        }
+        // 实时拉取失败：已经在展示缓存/示例数据了，维持现状即可
       })
       .catch(() => {
-        setItems(rawItems);
+        // 已经在展示缓存/示例数据了，静默失败即可
       });
   }, []);
 
@@ -63,38 +119,53 @@ export function BrainProvider({ children }: { children: React.ReactNode }) {
   }, [decisionMap, items]);
 
   function commit(nextState: BrainState) {
+    stateRef.current = nextState;
     setState(nextState);
     saveBrainState(nextState);
   }
 
   function saveProfile(profile: UserProfile) {
-    commit({ ...state, profile });
+    commit({ ...stateRef.current, profile });
+  }
+
+  function createTopic(name: string) {
+    const current = stateRef.current;
+    const result = upsertTopic(current.topicRecords, name);
+    if (!result.topic) return undefined;
+    if (result.topics !== current.topicRecords) commit({ ...current, topicRecords: result.topics });
+    return result.topic;
+  }
+
+  function topicsForSavedItem(savedItemId: string) {
+    const topicIds = new Set(state.savedItemTopics.filter((relation) => relation.savedItemId === savedItemId).map((relation) => relation.topicId));
+    return state.topicRecords.filter((topic) => topicIds.has(topic.id));
   }
 
   function rememberItem(itemId: string, input?: IntentInput) {
-    const item = items.find((candidate) => candidate.id === itemId);
+    const current = stateRef.current;
+    const item = getItem(itemId);
     if (!item) return;
 
-    const score = scoreItem(item, state.profile);
-    const existingDecision = state.decisions.find((decision) => decision.item_id === itemId);
+    const score = scoreItem(item, current.profile);
+    const existingDecision = current.decisions.find((decision) => decision.item_id === itemId);
     const wasRemembered = existingDecision?.decision === "remembered";
     const decision: Decision = {
       id: existingDecision?.id ?? makeId("decision"),
       item_id: itemId,
-      profile_id: state.profile.id,
+      profile_id: current.profile.id,
       decision: "remembered",
       created_at: wasRemembered && existingDecision ? existingDecision.created_at : nowIso()
     };
-    const guess = guessMemoryIntent(item, score, state.profile);
+    const guess = guessMemoryIntent(item, score, current.profile);
     const intentInput = input ?? guess;
     const intent = createMemoryIntent(item, decision.id, intentInput, guess.ai_guess_reason);
-    const existingIntent = state.intents.find((candidate) => candidate.item_id === itemId);
-    const existingMemory = state.memories.find((candidate) => candidate.item_id === itemId);
+    const existingIntent = current.intents.find((candidate) => candidate.item_id === itemId);
+    const existingMemory = current.memories.find((candidate) => candidate.item_id === itemId);
     if (existingIntent) {
       intent.id = existingIntent.id;
       intent.created_at = existingIntent.created_at;
     }
-    const memory = createMemoryCard(item, score, state.profile, intent);
+    const memory = createMemoryCard(item, score, current.profile, intent);
     if (existingMemory) {
       memory.id = existingMemory.id;
       memory.created_at = existingMemory.created_at;
@@ -102,21 +173,22 @@ export function BrainProvider({ children }: { children: React.ReactNode }) {
     intent.memory_id = memory.id;
     const manual = createMemoryManual(memory, item, score);
 
-    const oldMemoryIds = state.memories.filter((candidate) => candidate.item_id === itemId).map((candidate) => candidate.id);
-    const memoriesWithoutOld = state.memories.filter((candidate) => candidate.item_id !== itemId);
+    const oldMemoryIds = current.memories.filter((candidate) => candidate.item_id === itemId).map((candidate) => candidate.id);
+    const memoriesWithoutOld = current.memories.filter((candidate) => candidate.item_id !== itemId);
     const newMemories = [...memoriesWithoutOld, memory];
-    const manualsWithoutOld = state.manuals.filter((candidate) => !oldMemoryIds.includes(candidate.memory_id));
-    const topicsWithoutOldMemory = state.topics.map((topic) => ({
+    const manualsWithoutOld = current.manuals.filter((candidate) => !oldMemoryIds.includes(candidate.memory_id));
+    const topicsWithoutOldMemory = current.topics.map((topic) => ({
       ...topic,
       supporting_memory_ids: topic.supporting_memory_ids.filter((memoryId) => !oldMemoryIds.includes(memoryId))
     }));
     const nextState: BrainState = {
-      ...state,
-      decisions: upsertDecision(state.decisions, decision),
-      intents: [...state.intents.filter((candidate) => candidate.item_id !== itemId), intent],
+      ...current,
+      decisions: upsertDecision(current.decisions, decision),
+      intents: [...current.intents.filter((candidate) => candidate.item_id !== itemId), intent],
       memories: newMemories,
       manuals: [...manualsWithoutOld, manual],
-      topics: upsertTopicPages(topicsWithoutOldMemory, newMemories, memory)
+      topics: upsertTopicPages(topicsWithoutOldMemory, newMemories, memory),
+      savedItemTopics: replaceSavedItemTopics(current.savedItemTopics, memory.id, intentInput.topicIds)
     };
 
     commit(nextState);
@@ -145,20 +217,19 @@ export function BrainProvider({ children }: { children: React.ReactNode }) {
   }
 
   function getItem(itemId: string) {
-    return items.find((item) => item.id === itemId) ?? rawItems.find((item) => item.id === itemId);
+    // 优先在线数据，其次收藏时的快照（源站下架后 Saved/Graph 仍可用），最后 mock
+    return (
+      items.find((item) => item.id === itemId) ??
+      state.memories.find((memory) => memory.item_id === itemId)?.item_snapshot ??
+      rawItems.find((item) => item.id === itemId)
+    );
   }
 
   function getScore(itemId: string) {
-    return scores.find((score) => score.item_id === itemId);
-  }
-
-  function createOutput(outputType: OutputType) {
-    const output = generateOutput(state, outputType);
-    commit({
-      ...state,
-      outputs: [...state.outputs, output]
-    });
-    return output;
+    const found = scores.find((score) => score.item_id === itemId);
+    if (found) return found;
+    const item = getItem(itemId);
+    return item ? scoreItem(item, state.profile) : undefined;
   }
 
   const value = useMemo<BrainContextValue>(
@@ -168,15 +239,20 @@ export function BrainProvider({ children }: { children: React.ReactNode }) {
       items,
       scores,
       feedItems,
+      feedSource,
+      feedCachedAt,
+      storageError,
       saveProfile,
+      createTopic,
+      topicsForSavedItem,
+      retryStorageLoad: applyLoadedState,
       rememberItem,
       skipItem,
       resetDemo,
       getItem,
-      getScore,
-      createOutput
+      getScore
     }),
-    [state, hydrated, items, scores, feedItems]
+    [state, hydrated, items, scores, feedItems, feedSource, feedCachedAt, storageError]
   );
 
   return <BrainContext.Provider value={value}>{children}</BrainContext.Provider>;

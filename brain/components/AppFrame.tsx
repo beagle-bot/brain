@@ -8,17 +8,26 @@ import { useBrain } from "@/components/BrainProvider";
 const navLinks = [
   { href: "/", label: "Feed" },
   { href: "/saved", label: "收藏" },
-  { href: "/output", label: "输出" }
+  { href: "/graph", label: "词云" },
+  { href: "/profile", label: "我" }
 ];
 
 export function AppFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { resetDemo } = useBrain();
+  const { resetDemo, retryStorageLoad, storageError } = useBrain();
 
   function confirmReset() {
-    if (window.confirm("重置 Demo 会清空本机浏览器里的 brain 数据，确定继续吗？")) {
+    if (window.confirm("重置会清空本机浏览器里的 brain 数据（收藏、备注），确定继续吗？")) {
       resetDemo();
     }
+  }
+
+  if (pathname === "/unlock") {
+    return <main className="mx-auto max-w-screen-sm px-5">{children}</main>;
+  }
+
+  if (pathname.startsWith("/graph/")) {
+    return <main>{children}</main>;
   }
 
   return (
@@ -27,7 +36,7 @@ export function AppFrame({ children }: { children: React.ReactNode }) {
         <div className="mx-auto flex max-w-screen-sm items-center justify-between px-5 py-4">
           <Link href="/" className="flex items-baseline gap-2">
             <span className="font-serif text-xl font-semibold tracking-tight text-ink">brain</span>
-            <span className="text-[11px] text-faint">v2.0</span>
+            <span className="text-[11px] text-faint">v3.0</span>
           </Link>
           <div className="flex items-center gap-1">
             <nav className="flex items-center">
@@ -50,14 +59,20 @@ export function AppFrame({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={confirmReset}
               className="ml-1 inline-flex h-8 w-8 items-center justify-center rounded-card text-faint transition-colors hover:text-ink"
-              title="重置 Demo"
-              aria-label="重置 Demo"
+              title="重置数据"
+              aria-label="重置数据"
             >
               <RotateCcw className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
         </div>
       </header>
+      {storageError ? (
+        <div className="mx-auto mt-4 flex max-w-screen-sm items-center justify-between gap-3 rounded-card border border-clay/30 bg-card px-4 py-3 text-xs text-muted">
+          <span>{storageError}</span>
+          <button type="button" onClick={retryStorageLoad} className="shrink-0 font-semibold text-ink underline decoration-line underline-offset-4">重新读取</button>
+        </div>
+      ) : null}
       <main className="mx-auto max-w-screen-sm px-5 pb-24 pt-6">{children}</main>
     </div>
   );

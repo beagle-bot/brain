@@ -29,11 +29,11 @@ ${memory.why_i_saved_it}
 
 ### 有用性
 
-${intent.user_rating} 星
+${intent.user_rating ? `${intent.user_rating} 星` : "未选择"}
 
 ### 主题
 
-${intent.topic}
+见收藏主题关系
 
 ### 情绪
 

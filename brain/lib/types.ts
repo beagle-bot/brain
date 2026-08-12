@@ -6,15 +6,34 @@ export type DecisionType = "remembered" | "skipped";
 
 export type UserRating = 1 | 2 | 3 | 4 | 5;
 
+export type Topic = {
+  id: string;
+  name: string;
+  normalizedName: string;
+  keywords: string[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type SavedItemTopic = {
+  savedItemId: string;
+  topicId: string;
+  source: "user";
+  createdAt: string;
+};
+
+export type TopicFilterMode = "and" | "or";
+
 export type MemoryTopic =
-  | "Vibe Coding"
+  | "设计风格"
   | "商业模式"
-  | "审美风格"
-  | "技术突破"
-  | "交互范式"
-  | "增长方式"
-  | "工作流改造"
-  | "趋势信号";
+  | "用户增长"
+  | "行业趋势"
+  | "Model"
+  | "Harness"
+  | "环境"
+  | "记忆"
+  | "Vibecoding 技巧";
 
 export type MemoryEmotion = "惊艳" | "共鸣" | "困惑" | "怀疑";
 
@@ -30,23 +49,22 @@ export type MemoryType =
   | "技术方案"
   | "行动项";
 
-export type OutputType =
-  | "文章大纲"
-  | "产品判断"
-  | "决策备忘录"
-  | "项目 backlog"
-  | "一周认知复盘";
-
 export type RawItem = {
   id: string;
   source: SourceName;
   source_url: string;
+  /** 站内详情页链接（AIHOT permalink），无墙中文版 */
+  permalink?: string;
   title: string;
   raw_summary: string;
   raw_content?: string;
   author?: string;
   published_at?: string;
   aihot_rank?: number;
+  /** AIHOT 内容总分 0-100 */
+  aihot_score?: number;
+  /** AIHOT 精选标记 */
+  aihot_selected?: boolean;
   raw_tags: string[];
   created_at: string;
 };
@@ -99,8 +117,9 @@ export type MemoryIntent = {
   item_id: string;
   decision_id: string;
   memory_id?: string;
-  user_rating: UserRating;
-  topic: MemoryTopic;
+  user_rating?: UserRating;
+  /** 旧版单主题字段，仅用于迁移和向后兼容。 */
+  topic?: MemoryTopic;
   emotion?: MemoryEmotion;
   user_note?: string;
   ai_guess_reason?: string;
@@ -113,8 +132,9 @@ export type MemoryCard = {
   item_id: string;
   intent_id?: string;
   title: string;
-  user_rating: UserRating;
-  topic: MemoryTopic;
+  user_rating?: UserRating;
+  /** 旧版单主题字段，仅用于迁移和向后兼容。 */
+  topic?: MemoryTopic;
   emotion?: MemoryEmotion;
   user_note?: string;
   one_sentence_value: string;
@@ -129,6 +149,8 @@ export type MemoryCard = {
   related_topics: string[];
   confidence: number;
   markdown_content: string;
+  /** 收藏时的原始条目快照，源站下架后仍可用 */
+  item_snapshot?: RawItem;
   created_at: string;
 };
 
@@ -156,22 +178,14 @@ export type TopicPage = {
   last_updated_at: string;
 };
 
-export type GeneratedOutput = {
-  id: string;
-  output_type: OutputType;
-  title: string;
-  content: string;
-  related_topic_ids: string[];
-  related_memory_ids: string[];
-  created_at: string;
-};
-
 export type BrainState = {
+  schemaVersion: number;
   profile: UserProfile;
   decisions: Decision[];
   intents: MemoryIntent[];
   memories: MemoryCard[];
   manuals: MemoryManual[];
   topics: TopicPage[];
-  outputs: GeneratedOutput[];
+  topicRecords: Topic[];
+  savedItemTopics: SavedItemTopic[];
 };
